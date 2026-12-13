@@ -26,8 +26,8 @@ import {
 
 import { useEffect, useState } from "react";
 
-const API_URL = "http://127.0.0.1:8000/api/tasks/";
-const AUTH_URL = "http://127.0.0.1:8000/api/auth/";
+const API_URL = "https://todolist-9dlg.onrender.com/api/tasks/";
+const AUTH_URL = "https://todolist-9dlg.onrender.com/api/auth/";
 
 const normalizeTimeInput = (value) => {
   if (/^\d{2}:\d{2}$/.test(value || "")) return value;
