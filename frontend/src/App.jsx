@@ -4,7 +4,6 @@ import {
   ListTodo,
   CalendarDays,
   ChartNoAxesCombined,
-  Settings,
   Plus,
   Search,
   Bell,
@@ -21,13 +20,64 @@ import {
   Eye,
   EyeOff,
   LogOut,
-  User
+  User,
+  Sun,
+  Moon,
+  Timer,
+  Play,
+  Pause,
+  RotateCcw,
+  SkipForward,
+  Settings,
+  CheckCheck
 } from "lucide-react";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-const API_URL = "https://todolist-9dlg.onrender.com/api/tasks/";
-const AUTH_URL = "https://todolist-9dlg.onrender.com/api/auth/";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "https://todolist-9dlg.onrender.com";
+const API_URL = `${API_BASE_URL}/api/tasks/`;
+const AUTH_URL = `${API_BASE_URL}/api/auth/`;
+const POMODORO_URL = `${API_BASE_URL}/api/pomodoro/preferences/`;
+const FOCUS_SESSION_URL = `${API_BASE_URL}/api/focus-sessions/`;
+const NOTIFICATION_URL = `${API_BASE_URL}/api/notifications/`;
+const NOTIFICATION_PREFERENCE_URL = `${API_BASE_URL}/api/notifications/preferences/`;
+
+const defaultPomodoroPreferences = {
+  focus_minutes: 25,
+  short_break_minutes: 5,
+  long_break_minutes: 15,
+  sessions_before_long_break: 4,
+  automatic_breaks: true,
+  automatic_focus: false,
+  sound_enabled: true,
+  notifications_enabled: true,
+};
+
+const defaultNotificationPreferences = {
+  notifications_enabled: true,
+  browser_notifications_enabled: false,
+  default_reminder_minutes: 30,
+  overdue_alerts_enabled: true,
+  daily_summary_enabled: false,
+  daily_summary_time: "09:00",
+};
+
+const readSavedPomodoroTimer = () => {
+  try {
+    return JSON.parse(localStorage.getItem("pomodoro_timer")) || {};
+  } catch {
+    return {};
+  }
+};
+
+const getAuthHeaders = () => {
+  const saved = localStorage.getItem("todo_user");
+  const user = saved ? JSON.parse(saved) : null;
+  return {
+    "Content-Type": "application/json",
+    ...(user?.access ? { Authorization: `Bearer ${user.access}` } : {})
+  };
+};
 
 const normalizeTimeInput = (value) => {
   if (/^\d{2}:\d{2}$/.test(value || "")) return value;
@@ -57,6 +107,9 @@ const getTimeInMinutes = (value) => {
 function App() {
 
   const [tasks, setTasks] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [focusStats, setFocusStats] = useState(null);
+  const [theme, setTheme] = useState(() => localStorage.getItem("todo_theme") || "system");
   const [menuOpen, setMenuOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -82,8 +135,39 @@ function App() {
   });
 
   useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const applyTheme = () => {
+      const resolvedTheme = theme === "system"
+        ? (mediaQuery.matches ? "dark" : "light")
+        : theme;
+      document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+      document.documentElement.style.colorScheme = resolvedTheme;
+      localStorage.setItem("todo_theme", theme);
+    };
+
+    applyTheme();
+    mediaQuery.addEventListener("change", applyTheme);
+    return () => mediaQuery.removeEventListener("change", applyTheme);
+  }, [theme]);
+
+  const cycleTheme = () => {
+    setTheme(previous => previous === "light"
+      ? "dark"
+      : previous === "dark"
+        ? "system"
+        : "light");
+  };
+
+  const ThemeIcon = theme === "dark"
+    ? Moon
+    : theme === "light"
+      ? Sun
+      : (window.matchMedia("(prefers-color-scheme: dark)").matches ? Moon : Sun);
+
+  useEffect(() => {
     if (!authUser) return;
-    fetch(API_URL)
+    fetch(API_URL, { headers: getAuthHeaders() })
       .then(response => {
         if (!response.ok) throw new Error("Could not load tasks");
         return response.json();
@@ -92,9 +176,28 @@ function App() {
       .catch(() => setError("Start the Django server to load and save tasks."));
   }, [authUser]);
 
+  useEffect(() => {
+    if (!authUser) return;
+    fetch(NOTIFICATION_URL, { headers: getAuthHeaders() })
+      .then(response => response.ok ? response.json() : [])
+      .then(data => setNotifications(Array.isArray(data) ? data : data.results || []))
+      .catch(() => setNotifications([]));
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    fetch(`${FOCUS_SESSION_URL}stats/`, { headers: getAuthHeaders() })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => setFocusStats(data))
+      .catch(() => setFocusStats(null));
+  }, [authUser]);
+
   const signOut = async () => {
     try {
-      await fetch(`${AUTH_URL}signout/`, { method: "POST" });
+      await fetch(`${AUTH_URL}signout/`, {
+        method: "POST",
+        headers: getAuthHeaders()
+      });
     } finally {
       localStorage.removeItem("todo_user");
       setAuthUser(null);
@@ -108,6 +211,7 @@ function App() {
   const progress = tasks.length
     ? Math.round((completed / tasks.length) * 100)
     : 0;
+  const unreadNotifications = notifications.filter(notification => !notification.is_read).length;
 
   const toggleTask = async (id) => {
     const task = tasks.find(item => item.id === id);
@@ -116,7 +220,7 @@ function App() {
     try {
       const response = await fetch(`${API_URL}${id}/`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
         completed: !task.completed,
         completed_at: !task.completed
@@ -160,7 +264,7 @@ function App() {
     try {
       const response = await fetch(editingId ? `${API_URL}${editingId}/` : API_URL, {
         method: editingId ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ ...form, title: form.title.trim(), time: formatTimeLabel(form.time) })
       });
       if (!response.ok) throw new Error(editingId ? "Could not update task" : "Could not add task");
@@ -180,7 +284,10 @@ function App() {
   const deleteTask = async (id) => {
     if (!window.confirm("Delete this task?")) return;
     try {
-      const response = await fetch(`${API_URL}${id}/`, { method: "DELETE" });
+      const response = await fetch(`${API_URL}${id}/`, {
+        method: "DELETE",
+        headers: getAuthHeaders()
+      });
       if (!response.ok) throw new Error("Could not delete task");
       setTasks(previous => previous.filter(task => task.id !== id));
     } catch (requestError) {
@@ -212,7 +319,10 @@ function App() {
     { name: "Overview", icon: Home },
     { name: "My Tasks", icon: ListTodo },
     { name: "Calendar", icon: CalendarDays },
-    { name: "Insights", icon: ChartNoAxesCombined }
+    { name: "Insights", icon: ChartNoAxesCombined },
+    { name: "Focus Mode", icon: Timer },
+    { name: "Notifications", icon: Bell },
+    { name: "Settings", icon: Settings }
   ];
 
   if (!authUser) {
@@ -284,9 +394,29 @@ function App() {
           <span className="font-bold text-xl">To Do List</span>
         </div>
 
-        <button onClick={() => setMenuOpen(!menuOpen)}>
-          {menuOpen ? <X /> : <Menu />}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setActiveView("Notifications")}
+            className="relative rounded-lg p-2 text-gray-500"
+            aria-label="Open notifications"
+          >
+            <Bell size={20} />
+            {unreadNotifications > 0 && (
+              <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-violet-600" />
+            )}
+          </button>
+          <button
+            onClick={cycleTheme}
+            className="rounded-lg p-2 text-gray-500"
+            aria-label={`Theme: ${theme}`}
+            title={`Theme: ${theme}`}
+          >
+            <ThemeIcon size={20} />
+          </button>
+          <button onClick={() => setMenuOpen(!menuOpen)}>
+            {menuOpen ? <X /> : <Menu />}
+          </button>
+        </div>
 
       </header>
 
@@ -323,11 +453,24 @@ function App() {
           </div>
 
           <div className="hidden md:flex gap-3 items-center">
+            <button
+              onClick={cycleTheme}
+              className="p-3 bg-white rounded-xl border"
+              aria-label={`Theme: ${theme}`}
+              title={`Theme: ${theme}`}
+            >
+              <ThemeIcon size={19} />
+            </button>
             <button onClick={() => setActiveView("My Tasks")} className="p-3 bg-white rounded-xl border" aria-label="Search tasks">
               <Search size={19} />
             </button>
-            <button onClick={() => setActiveView("Insights")} className="p-3 bg-white rounded-xl border" aria-label="Open insights">
+            <button onClick={() => setActiveView("Notifications")} className="relative p-3 bg-white rounded-xl border" aria-label="Open notifications">
               <Bell size={19} />
+              {unreadNotifications > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white">
+                  {unreadNotifications}
+                </span>
+              )}
             </button>
             <div className="flex items-center gap-2 rounded-full border border-gray-100 bg-white p-1.5 pr-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-100 font-bold text-violet-700">
@@ -535,6 +678,25 @@ function App() {
                 </button>
 
                 <button
+                  onClick={() => {
+                    try {
+                      const saved = JSON.parse(localStorage.getItem("pomodoro_timer")) || {};
+                      localStorage.setItem("pomodoro_timer", JSON.stringify({
+                        ...saved,
+                        selectedTaskId: String(task.id),
+                      }));
+                    } catch {
+                      localStorage.setItem("pomodoro_timer", JSON.stringify({ selectedTaskId: String(task.id) }));
+                    }
+                    setActiveView("Focus Mode");
+                  }}
+                  className="p-2 text-gray-300 hover:text-violet-600 transition"
+                  aria-label={`Focus on ${task.title}`}
+                >
+                  <Timer size={18} />
+                </button>
+
+                <button
                   onClick={() => deleteTask(task.id)}
                   className="p-2 text-gray-300 hover:text-red-500 transition"
                   aria-label={`Delete ${task.title}`}
@@ -687,6 +849,35 @@ function App() {
               <StatCard title="Completed" value={completed} icon={CheckCircle2} color="green" />
               <StatCard title="Still Pending" value={tasks.length - completed} icon={Clock} color="orange" />
             </div>
+            {focusStats && (
+              <>
+                <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                  <StatCard title="Focus Sessions" value={focusStats.total_focus_sessions} icon={Timer} color="violet" />
+                  <StatCard title="Today" value={`${Math.round(focusStats.daily_focus_seconds / 60)} min`} icon={Clock} color="green" />
+                  <StatCard title="This Week" value={`${Math.round(focusStats.weekly_focus_seconds / 60)} min`} icon={ChartNoAxesCombined} color="orange" />
+                  <StatCard title="This Month" value={`${Math.round(focusStats.monthly_focus_seconds / 60)} min`} icon={CalendarDays} color="pink" />
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="rounded-3xl border border-gray-100 bg-white p-5 md:p-7 shadow-sm">
+                    <h2 className="text-xl font-bold">Focus outcomes</h2>
+                    <p className="mt-2 text-sm text-gray-400">{focusStats.completed_sessions} completed · {focusStats.interrupted_sessions} interrupted</p>
+                    <p className="mt-4 text-sm"><span className="font-semibold">Most productive day:</span> {focusStats.most_productive_day || "Not enough data"}</p>
+                  </div>
+                  <div className="rounded-3xl border border-gray-100 bg-white p-5 md:p-7 shadow-sm">
+                    <h2 className="text-xl font-bold">Focus time per task</h2>
+                    <div className="mt-4 space-y-2">
+                      {focusStats.focus_time_per_task.map(item => (
+                        <div key={item.task_id} className="flex items-center justify-between rounded-xl bg-gray-50 px-4 py-3 text-sm">
+                          <span className="font-semibold">{item.task_title}</span>
+                          <span className="text-gray-500">{Math.round(item.focus_seconds / 60)} min</span>
+                        </div>
+                      ))}
+                      {focusStats.focus_time_per_task.length === 0 && <p className="text-sm text-gray-400">No task-linked focus sessions yet.</p>}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
             <div className="rounded-3xl border border-gray-100 bg-white p-5 md:p-7 shadow-sm">
               <h2 className="mb-6 text-xl font-bold">Tasks by priority</h2>
               {["High", "Medium", "Low"].map(priority => {
@@ -701,6 +892,22 @@ function App() {
               })}
             </div>
           </section>
+        )}
+
+        {activeView === "Focus Mode" && (
+          <PomodoroTimer tasks={tasks} />
+        )}
+
+        {activeView === "Notifications" && (
+          <NotificationCenter
+            notifications={notifications}
+            setNotifications={setNotifications}
+            setActiveView={setActiveView}
+          />
+        )}
+
+        {activeView === "Settings" && (
+          <NotificationSettings />
         )}
 
         {/* Bottom navigation for mobile */}
@@ -978,6 +1185,518 @@ function AuthLanding({ onAuthenticated }) {
         </div>
       </section>
     </main>
+  );
+}
+
+function NotificationCenter({ notifications, setNotifications, setActiveView }) {
+  const refresh = async () => {
+    const response = await fetch(NOTIFICATION_URL, { headers: getAuthHeaders() });
+    if (response.ok) {
+      const data = await response.json();
+      setNotifications(Array.isArray(data) ? data : data.results || []);
+    }
+  };
+
+  const markRead = async (notification) => {
+    await fetch(`${NOTIFICATION_URL}${notification.id}/mark_read/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+    });
+    await refresh();
+  };
+
+  const markAllRead = async () => {
+    await fetch(`${NOTIFICATION_URL}mark_all_read/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+    });
+    await refresh();
+  };
+
+  const deleteNotification = async (notification) => {
+    await fetch(`${NOTIFICATION_URL}${notification.id}/delete_notification/`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    });
+    await refresh();
+  };
+
+  const clearAll = async () => {
+    await fetch(`${NOTIFICATION_URL}clear_all/`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+    });
+    await refresh();
+  };
+
+  return (
+    <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm md:p-7">
+      <div className="mb-6 flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-bold">Notifications</h2>
+          <p className="mt-1 text-sm text-gray-400">{notifications.filter(item => !item.is_read).length} unread</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={markAllRead} className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold">
+            <CheckCheck size={17} /> Mark all read
+          </button>
+          <button onClick={clearAll} className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold">
+            <Trash2 size={17} /> Clear all
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {notifications.map(notification => (
+          <div
+            key={notification.id}
+            className={`rounded-2xl border p-4 ${notification.is_read ? "border-gray-100" : "border-violet-200 bg-violet-50/40"}`}
+          >
+            <button
+              onClick={() => {
+                if (!notification.is_read) markRead(notification);
+                if (notification.task) setActiveView("My Tasks");
+              }}
+              className="w-full text-left"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-bold">{notification.title}</p>
+                  <p className="mt-1 text-sm text-gray-500">{notification.description}</p>
+                  {notification.task_title && (
+                    <p className="mt-2 text-xs font-semibold text-violet-600">Task: {notification.task_title}</p>
+                  )}
+                  <p className="mt-2 text-xs text-gray-400">{new Date(notification.created_at).toLocaleString()}</p>
+                </div>
+                {!notification.is_read && <span className="mt-1 h-2.5 w-2.5 rounded-full bg-violet-600" />}
+              </div>
+            </button>
+            <div className="mt-3 flex gap-2">
+              {!notification.is_read && (
+                <button onClick={() => markRead(notification)} className="rounded-lg border px-3 py-1.5 text-xs font-semibold">Mark read</button>
+              )}
+              <button onClick={() => deleteNotification(notification)} className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-red-500">Delete</button>
+            </div>
+          </div>
+        ))}
+        {notifications.length === 0 && (
+          <p className="rounded-2xl border border-gray-100 px-4 py-10 text-center text-sm text-gray-400">No notifications yet.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function NotificationSettings() {
+  const [preferences, setPreferences] = useState(defaultNotificationPreferences);
+  const [permission, setPermission] = useState(() =>
+    "Notification" in window ? Notification.permission : "unsupported");
+  const [saved, setSaved] = useState("");
+
+  useEffect(() => {
+    fetch(NOTIFICATION_PREFERENCE_URL, { headers: getAuthHeaders() })
+      .then(response => response.ok ? response.json() : defaultNotificationPreferences)
+      .then(data => setPreferences(previous => ({ ...previous, ...data })))
+      .catch(() => {});
+  }, []);
+
+  const update = async (patch) => {
+    const next = { ...preferences, ...patch };
+    setPreferences(next);
+    setSaved("");
+    const response = await fetch(NOTIFICATION_PREFERENCE_URL, {
+      method: "PUT",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(patch),
+    });
+    if (response.ok) setSaved("Notification settings saved.");
+  };
+
+  const requestBrowserPermission = async () => {
+    if (!("Notification" in window)) {
+      setPermission("unsupported");
+      return;
+    }
+    const result = await Notification.requestPermission();
+    setPermission(result);
+    update({ browser_notifications_enabled: result === "granted" });
+  };
+
+  return (
+    <section className="max-w-3xl rounded-3xl border border-gray-100 bg-white p-5 shadow-sm md:p-7">
+      <h2 className="text-xl font-bold">Notification settings</h2>
+      {saved && <p className="mt-3 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-700">{saved}</p>}
+      <div className="mt-6 space-y-4">
+        {[
+          ["notifications_enabled", "Enable notifications"],
+          ["browser_notifications_enabled", "Enable browser notifications"],
+          ["overdue_alerts_enabled", "Enable overdue alerts"],
+          ["daily_summary_enabled", "Enable daily productivity summary"],
+        ].map(([key, label]) => (
+          <label key={key} className="flex items-center justify-between rounded-2xl border border-gray-100 px-4 py-4 font-semibold">
+            {label}
+            <input
+              type="checkbox"
+              checked={Boolean(preferences[key])}
+              onChange={event => update({ [key]: event.target.checked })}
+            />
+          </label>
+        ))}
+
+        <label className="flex items-center justify-between rounded-2xl border border-gray-100 px-4 py-4 font-semibold">
+          Default reminder
+          <select
+            value={preferences.default_reminder_minutes}
+            onChange={event => update({ default_reminder_minutes: Number(event.target.value) })}
+            className="rounded-xl border border-gray-200 px-3 py-2"
+          >
+            <option value={0}>At the due time</option>
+            <option value={5}>5 minutes before</option>
+            <option value={15}>15 minutes before</option>
+            <option value={30}>30 minutes before</option>
+            <option value={60}>1 hour before</option>
+            <option value={1440}>1 day before</option>
+          </select>
+        </label>
+
+        <label className="flex items-center justify-between rounded-2xl border border-gray-100 px-4 py-4 font-semibold">
+          Daily summary time
+          <input
+            type="time"
+            value={preferences.daily_summary_time}
+            onChange={event => update({ daily_summary_time: event.target.value })}
+            className="rounded-xl border border-gray-200 px-3 py-2"
+          />
+        </label>
+
+        <div className="rounded-2xl border border-gray-100 px-4 py-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-semibold">Browser permission</p>
+              <p className="mt-1 text-sm text-gray-400">Status: {permission}</p>
+            </div>
+            <button onClick={requestBrowserPermission} className="rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white">
+              Request permission
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PomodoroTimer({ tasks }) {
+  const initialTimer = readSavedPomodoroTimer();
+  const [preferences, setPreferences] = useState(defaultPomodoroPreferences);
+  const [sessionType, setSessionType] = useState(initialTimer.sessionType || "focus");
+  const [status, setStatus] = useState(initialTimer.status || "idle");
+  const [remainingMs, setRemainingMs] = useState(initialTimer.remainingMs || 25 * 60 * 1000);
+  const [endAt, setEndAt] = useState(initialTimer.endAt || null);
+  const [selectedTaskId, setSelectedTaskId] = useState(initialTimer.selectedTaskId || "");
+  const [focusCount, setFocusCount] = useState(initialTimer.focusCount || 0);
+  const backendSessionId = useRef(null);
+  const completionHandled = useRef(false);
+  const completeSessionRef = useRef(null);
+
+  const durationFor = useCallback((type, prefs = preferences) =>
+    (type === "focus"
+      ? prefs.focus_minutes
+      : type === "short_break"
+        ? prefs.short_break_minutes
+        : prefs.long_break_minutes) * 60 * 1000,
+  [preferences]);
+
+  useEffect(() => {
+    fetch(POMODORO_URL, { headers: getAuthHeaders() })
+      .then(response => response.ok ? response.json() : defaultPomodoroPreferences)
+      .then(prefs => setPreferences(prefs))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("pomodoro_timer", JSON.stringify({
+      sessionType,
+      status,
+      remainingMs,
+      endAt,
+      selectedTaskId,
+      focusCount,
+    }));
+  }, [sessionType, status, remainingMs, endAt, selectedTaskId, focusCount]);
+
+  useEffect(() => {
+    if (status !== "running" || !endAt) return undefined;
+
+    const tick = () => {
+      const nextRemaining = Math.max(0, endAt - Date.now());
+      setRemainingMs(nextRemaining);
+      if (nextRemaining === 0 && !completionHandled.current) {
+        completionHandled.current = true;
+        completeSessionRef.current?.("completed");
+      }
+    };
+
+    tick();
+    const interval = window.setInterval(tick, 250);
+    return () => window.clearInterval(interval);
+  }, [status, endAt]);
+
+  const updatePreferences = async (patch) => {
+    const next = { ...preferences, ...patch };
+    setPreferences(next);
+    if (status === "idle") {
+      setRemainingMs(durationFor(sessionType, next));
+    }
+    try {
+      await fetch(POMODORO_URL, {
+        method: "PUT",
+        headers: getAuthHeaders(),
+        body: JSON.stringify(patch),
+      });
+    } catch {
+      // Keep the settings usable locally if the API is temporarily unavailable.
+    }
+  };
+
+  const startBackendSession = useCallback(async () => {
+    try {
+      const response = await fetch(`${FOCUS_SESSION_URL}start/`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          task: selectedTaskId || null,
+          session_type: sessionType,
+          planned_duration_seconds: Math.round(durationFor(sessionType) / 1000),
+        }),
+      });
+      if (response.ok) {
+        const session = await response.json();
+        backendSessionId.current = session.id;
+      }
+    } catch {
+      backendSessionId.current = null;
+    }
+  }, [durationFor, selectedTaskId, sessionType]);
+
+  const finishBackendSession = useCallback(async (outcome) => {
+    if (!backendSessionId.current) return;
+    const elapsedSeconds = sessionType === "focus"
+      ? Math.round((durationFor("focus") - remainingMs) / 1000)
+      : 0;
+    try {
+      await fetch(`${FOCUS_SESSION_URL}${backendSessionId.current}/finish/`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ outcome, elapsed_seconds: elapsedSeconds }),
+      });
+    } catch {
+      // The local timer remains accurate even when the API is unavailable.
+    }
+    backendSessionId.current = null;
+  }, [durationFor, remainingMs, sessionType]);
+
+  const nextSessionType = useCallback((completedFocusCount) => {
+    if (sessionType === "focus") {
+      return completedFocusCount % preferences.sessions_before_long_break === 0
+        ? "long_break"
+        : "short_break";
+    }
+    return "focus";
+  }, [preferences.sessions_before_long_break, sessionType]);
+
+  async function completeSession(outcome) {
+    await finishBackendSession(outcome);
+    const nextFocusCount = outcome === "completed" && sessionType === "focus"
+      ? focusCount + 1
+      : focusCount;
+    if (outcome === "completed" && sessionType === "focus") {
+      setFocusCount(nextFocusCount);
+    }
+
+    if (preferences.sound_enabled) {
+      const context = new AudioContext();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.frequency.value = 660;
+      gain.gain.value = 0.08;
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.25);
+    }
+
+    if (preferences.notifications_enabled && "Notification" in window && Notification.permission === "granted") {
+      new Notification(outcome === "completed" ? "Pomodoro session complete" : "Pomodoro session skipped", {
+        body: sessionType === "focus" ? "Time for a break." : "Ready for your next focus session.",
+      });
+    }
+
+    const nextType = nextSessionType(nextFocusCount);
+    setSessionType(nextType);
+    setRemainingMs(durationFor(nextType));
+    setEndAt(null);
+
+    const shouldAutoStart = nextType === "focus"
+      ? preferences.automatic_focus
+      : preferences.automatic_breaks;
+    if (shouldAutoStart) {
+      completionHandled.current = false;
+      setStatus("running");
+      setEndAt(Date.now() + durationFor(nextType));
+      startBackendSession();
+    } else {
+      setStatus("idle");
+    }
+  }
+
+  useEffect(() => {
+    completeSessionRef.current = completeSession;
+  });
+
+  const start = () => {
+    completionHandled.current = false;
+    const duration = remainingMs > 0 ? remainingMs : durationFor(sessionType);
+    setRemainingMs(duration);
+    setEndAt(Date.now() + duration);
+    setStatus("running");
+    startBackendSession();
+  };
+
+  const pause = () => {
+    if (endAt) setRemainingMs(Math.max(0, endAt - Date.now()));
+    setStatus("paused");
+  };
+
+  const resume = () => {
+    const duration = remainingMs > 0 ? remainingMs : durationFor(sessionType);
+    completionHandled.current = false;
+    setRemainingMs(duration);
+    setEndAt(Date.now() + duration);
+    setStatus("running");
+  };
+
+  const reset = () => {
+    setStatus("idle");
+    setEndAt(null);
+    setRemainingMs(durationFor(sessionType));
+  };
+
+  const skip = () => {
+    completionHandled.current = false;
+    completeSession("interrupted");
+  };
+
+  const minutes = Math.floor(remainingMs / 60000);
+  const seconds = Math.floor((remainingMs % 60000) / 1000);
+  const selectedTask = tasks.find(task => String(task.id) === String(selectedTaskId));
+  const progress = durationFor(sessionType)
+    ? Math.max(0, Math.min(100, 100 - (remainingMs / durationFor(sessionType) * 100)))
+    : 0;
+
+  return (
+    <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="rounded-3xl border border-gray-100 bg-white p-6 text-center shadow-sm md:p-10">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-violet-600">
+          {sessionType === "focus" ? "Focus session" : sessionType === "short_break" ? "Short break" : "Long break"}
+        </p>
+        <div
+          className="mx-auto mt-8 flex h-64 w-64 items-center justify-center rounded-full border-[12px] border-violet-100 md:h-72 md:w-72"
+          style={{ background: `conic-gradient(#6957D9 ${progress}%, #ede9fe ${progress}% 100%)` }}
+        >
+          <div className="flex h-[calc(100%-16px)] w-[calc(100%-16px)] flex-col items-center justify-center rounded-full bg-white">
+            <span className="text-6xl font-extrabold tracking-tight md:text-7xl">
+              {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
+            </span>
+            <span className="mt-3 text-sm font-semibold capitalize text-gray-400">{status}</span>
+          </div>
+        </div>
+
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          {status === "idle" && (
+            <button onClick={start} className="flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-bold text-white">
+              <Play size={18} /> Start
+            </button>
+          )}
+          {status === "running" && (
+            <button onClick={pause} className="flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-bold text-white">
+              <Pause size={18} /> Pause
+            </button>
+          )}
+          {status === "paused" && (
+            <button onClick={resume} className="flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-bold text-white">
+              <Play size={18} /> Resume
+            </button>
+          )}
+          <button onClick={reset} className="flex items-center gap-2 rounded-xl border px-5 py-3 font-bold">
+            <RotateCcw size={18} /> Reset
+          </button>
+          <button onClick={skip} className="flex items-center gap-2 rounded-xl border px-5 py-3 font-bold">
+            <SkipForward size={18} /> Skip
+          </button>
+        </div>
+
+        <div className="mt-8 flex justify-center gap-2">
+          {Array.from({ length: preferences.sessions_before_long_break }, (_, index) => (
+            <span key={index} className={`h-2.5 w-8 rounded-full ${index < focusCount % preferences.sessions_before_long_break ? "bg-violet-600" : "bg-violet-100"}`} />
+          ))}
+        </div>
+      </div>
+
+      <aside className="space-y-4">
+        <div className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+          <h3 className="font-bold">Focus task</h3>
+          <select
+            value={selectedTaskId}
+            onChange={event => setSelectedTaskId(event.target.value)}
+            className="mt-3 w-full rounded-xl border border-gray-200 px-3 py-3 text-sm"
+          >
+            <option value="">No task selected</option>
+            {tasks.filter(task => !task.completed).map(task => (
+              <option key={task.id} value={task.id}>{task.title}</option>
+            ))}
+          </select>
+          {selectedTask && (
+            <div className="mt-4 rounded-2xl bg-violet-50 p-4">
+              <p className="font-semibold">{selectedTask.title}</p>
+              <p className="mt-1 text-xs text-gray-500">{selectedTask.priority} priority · Due {selectedTask.due_date || "not set"}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+          <h3 className="mb-4 font-bold">Timer settings</h3>
+          {[
+            ["focus_minutes", "Focus", preferences.focus_minutes],
+            ["short_break_minutes", "Short break", preferences.short_break_minutes],
+            ["long_break_minutes", "Long break", preferences.long_break_minutes],
+          ].map(([key, label, value]) => (
+            <label key={key} className="mb-3 flex items-center justify-between text-sm">
+              {label}
+              <input
+                type="number"
+                min="1"
+                max="180"
+                value={value}
+                onChange={event => updatePreferences({ [key]: Number(event.target.value) })}
+                className="w-20 rounded-lg border border-gray-200 px-2 py-2 text-right"
+              />
+            </label>
+          ))}
+          <label className="mt-2 flex items-center justify-between text-sm">
+            Automatic breaks
+            <input type="checkbox" checked={preferences.automatic_breaks} onChange={event => updatePreferences({ automatic_breaks: event.target.checked })} />
+          </label>
+          <label className="mt-3 flex items-center justify-between text-sm">
+            Automatic focus
+            <input type="checkbox" checked={preferences.automatic_focus} onChange={event => updatePreferences({ automatic_focus: event.target.checked })} />
+          </label>
+          <label className="mt-3 flex items-center justify-between text-sm">
+            Completion sound
+            <input type="checkbox" checked={preferences.sound_enabled} onChange={event => updatePreferences({ sound_enabled: event.target.checked })} />
+          </label>
+        </div>
+      </aside>
+    </section>
   );
 }
 

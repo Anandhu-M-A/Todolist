@@ -3,6 +3,18 @@ from django.contrib.auth.models import User
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
+
+
+def auth_response(user):
+    refresh = RefreshToken.for_user(user)
+    name = user.first_name or user.username.split('@')[0]
+    return {
+        'name': name,
+        'email': user.email,
+        'access': str(refresh.access_token),
+        'refresh': str(refresh),
+    }
 
 
 @api_view(['POST'])
@@ -21,7 +33,7 @@ def signup(request):
 
     user = User.objects.create_user(username=email, email=email, password=password, first_name=name)
     login(request, user)
-    return Response({'name': name or user.username, 'email': email})
+    return Response(auth_response(user))
 
 
 @api_view(['POST'])
@@ -35,7 +47,7 @@ def signin(request):
         return Response({'detail': 'Invalid email or password.'}, status=400)
 
     login(request, user)
-    return Response({'name': user.first_name or user.username.split('@')[0], 'email': user.email})
+    return Response(auth_response(user))
 
 
 @api_view(['POST'])

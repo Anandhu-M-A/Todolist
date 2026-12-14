@@ -14,6 +14,7 @@ body {
   font-family: Arial, sans-serif;
   background: #F7F6FC;
   color: #27243A;
+  transition: background-color 180ms ease, color 180ms ease;
 }
 
 button {
@@ -23,4 +24,73 @@ button {
 button:focus-visible {
   outline: 2px solid #7655E8;
   outline-offset: 3px;
+}
+
+.dark body {
+  background: #111827;
+  color: #E5E7EB;
+}
+
+.dark .bg-\[\#F7F6FC\],
+.dark .bg-\[\#F7F8FC\],
+.dark .bg-gray-50,
+.dark .bg-gray-100 {
+  background-color: #172033 !important;
+}
+
+.dark .bg-white,
+.dark .bg-white\/90,
+.dark .bg-white\/70 {
+  background-color: #1F2937 !important;
+}
+
+.dark .text-gray-900,
+.dark .text-\[\#25243A\],
+.dark .text-gray-800,
+.dark .text-gray-700 {
+  color: #F3F4F6 !important;
+}
+
+.dark .text-gray-600,
+.dark .text-gray-500,
+.dark .text-gray-400,
+.dark .text-gray-300 {
+  color: #9CA3AF !important;
+}
+
+.dark .border,
+.dark .border-gray-100,
+.dark .border-gray-200,
+.dark .border-white {
+  border-color: #374151 !important;
+}
+
+.dark .bg-violet-50,
+.dark .bg-violet-50\/60,
+.dark .bg-violet-50\/50,
+.dark .bg-green-50,
+.dark .bg-green-50\/60,
+.dark .bg-orange-50,
+.dark .bg-pink-50 {
+  background-color: #252B3B !important;
+}
+
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: #111827;
+  color: #F3F4F6;
+  color-scheme: dark;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #6B7280;
+}
+
+.dark .shadow-sm,
+.dark .shadow-lg,
+.dark .shadow-2xl,
+.dark [class*="shadow-["] {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24) !important;
 }
